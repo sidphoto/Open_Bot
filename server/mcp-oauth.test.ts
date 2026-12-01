@@ -62,6 +62,7 @@ describe("McpOAuthManager sign-in", () => {
     expect(link.origin + link.pathname).toBe(`${oauth.issuer}/authorize`);
     expect(link.searchParams.get("code_challenge_method")).toBe("S256");
     expect(link.searchParams.get("resource")).toBe(mcp.url);
+    expect(link.searchParams.has("access_type")).toBe(false);
     expect(link.searchParams.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp-oauth\/callback$/);
 
     const page = await approve(started);

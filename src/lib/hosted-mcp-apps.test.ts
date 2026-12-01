@@ -54,6 +54,16 @@ describe("hosted MCP apps", () => {
     expect(connectedWith(app, { enabled: true, auth: "signed-in" })).toBe(false);
   });
 
+  it("takes a registered app exactly for the services that sign in no other, each with an https page to make one and its scopes", () => {
+    expect(HOSTED_MCP_APPS.filter((app) => "client" in app).map((app) => app.id)).toEqual(["gemini-notebook"]);
+    for (const app of HOSTED_MCP_APPS) {
+      if (!("client" in app)) continue;
+      expect(app.client.url).toMatch(/^https:\/\//);
+      expect(app.client.scopes.length).toBeGreaterThan(0);
+      expect("key" in app).toBe(false);
+    }
+  });
+
   it("takes a pasted key exactly for the services with no browser sign-in, each with an https page to make one", () => {
     expect(HOSTED_MCP_APPS.filter((app) => "key" in app).map((app) => app.id)).toEqual(["vapi", "telnyx"]);
     for (const app of HOSTED_MCP_APPS) if ("key" in app) expect(app.key.url).toMatch(/^https:\/\//);

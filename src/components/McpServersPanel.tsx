@@ -80,6 +80,10 @@ export async function signedInToolsCheck(
 }
 
 /** Security: names the headers, never their values. */
+function savedClient(server: McpServerListing): string | undefined {
+  return isRemoteMcpListing(server) && server.oauth?.clientId && server.oauth.clientSecretConfigured ? server.oauth.clientId : undefined;
+}
+
 function failureReason(server: McpServerListing, result: ProbeResult): string {
   if (result.reason !== "keys" || !isRemoteMcpListing(server)) return result.error ?? "";
   const reason = result.status ? `HTTP ${result.status}` : t("mcp.check.unauthorized");
@@ -138,6 +142,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   /** A failed card action belongs to that card alone: the cards share one instance, and `error` shows on every one. */
   const [cardFailure, setCardFailure] = useState<{ id: HostedMcpAppId; message: string } | null>(null);
   const [keys, setKeys] = useState<Partial<Record<HostedMcpAppId, string>>>({});
+  const [clients, setClients] = useState<Partial<Record<HostedMcpAppId, { id: string; secret: string }>>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const loadGeneration = useRef(0);
   const mounted = useRef(true);
@@ -394,6 +399,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     if (!servers || busy !== null || signingIn !== null) return;
     const existing = servers.find((server) => hostedOf(server) === app);
     if ("key" in app) { await connectWithKey(app, existing); return; }
+    if ("client" in app) { await connectWithClient(app, existing); return; }
     if (existing) { await signIn(existing); return; }
     setBusy(`hosted:${app.id}`);
     loadGeneration.current += 1;
@@ -439,6 +445,35 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     } catch (cause) {
       if (mounted.current) setCardFailure({ id: app.id, message: cause instanceof Error ? cause.message : String(cause) });
     } finally { if (mounted.current) setBusy(null); }
+  };
+
+  const connectWithClient = async (app: Extract<HostedApp, { client: unknown }>, existing: McpServerListing | undefined) => {
+    if (!servers) return;
+    const typed = clients[app.id];
+    const clientId = typed?.id.trim() ?? "";
+    const secret = typed?.secret.trim() ?? "";
+    if (!clientId && existing && savedClient(existing)) { await signIn(existing); return; }
+    if (!clientId || !secret) return;
+    setBusy(`hosted:${app.id}`);
+    loadGeneration.current += 1;
+    setError(null);
+    setCardFailure(null);
+    setNotice(null);
+    const name = existing?.name ?? hostedServerName(app, servers);
+    forgetProbe(name);
+    let saved: McpServerListing | undefined;
+    try {
+      const entry = { type: "http", url: app.url, oauth: { clientId, clientSecret: secret, scopes: [...app.client.scopes] }, enabled: false };
+      saved = listed((await api(existing ? `/api/mcp/servers/${name}` : "/api/mcp/servers", {
+        method: existing ? "PUT" : "POST",
+        body: JSON.stringify(existing ? entry : { name, ...entry }),
+      })).servers).find((server: McpServerListing) => server.name === name && hostedOf(server) === app);
+      if (!saved) throw new Error(t("hostedMcp.setupFailed", { service: app.label }));
+      setClients((current) => ({ ...current, [app.id]: { id: "", secret: "" } }));
+    } catch (cause) {
+      if (mounted.current) setCardFailure({ id: app.id, message: cause instanceof Error ? cause.message : String(cause) });
+    } finally { if (mounted.current) setBusy(null); }
+    if (saved && mounted.current) await signIn(saved);
   };
 
   const completeSignIn = async () => {
@@ -544,6 +579,33 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     );
   }
 
+  function clientReady(app: HostedApp, server: McpServerListing | undefined): boolean {
+    const typed = clients[app.id];
+    const clientId = typed?.id.trim();
+    return clientId ? Boolean(typed?.secret.trim()) : Boolean(server && savedClient(server));
+  }
+
+  function renderClientFields(app: Extract<HostedApp, { client: unknown }>, server: McpServerListing | undefined, pending: boolean) {
+    const typed = clients[app.id] ?? { id: "", secret: "" };
+    const set = (patch: Partial<{ id: string; secret: string }>) => setClients((current) => ({ ...current, [app.id]: { ...typed, ...current[app.id], ...patch } }));
+    const field = "h-8 w-full min-w-0 rounded-lg bg-inset px-2.5 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none focus:ring-1 focus:ring-accent/50";
+    const saved = server ? savedClient(server) : undefined;
+    return <div className="mt-2 flex flex-col items-start gap-2">
+      {saved && <p className="text-[12px] text-ink-secondary">{t("hostedMcp.clientSaved", { clientId: saved })}</p>}
+      <input type="text" value={typed.id} disabled={pending} autoComplete="off" spellCheck={false}
+        aria-label={t("hostedMcp.clientIdLabel", { service: app.label })} placeholder={t("hostedMcp.clientIdPlaceholder")}
+        onChange={(event) => set({ id: event.target.value })} className={field} />
+      <input type="password" value={typed.secret} disabled={pending} autoComplete="off" spellCheck={false}
+        aria-label={t("hostedMcp.clientSecretLabel", { service: app.label })} placeholder={t("hostedMcp.clientSecretPlaceholder")}
+        onChange={(event) => set({ secret: event.target.value })}
+        onKeyDown={(event) => { if (event.key === "Enter") void connectHosted(app); }} className={field} />
+      <button type="button" onClick={() => void openExternalLink(app.client.url)} className="inline-flex items-center gap-1 text-[12px] font-medium text-accent-text hover:underline">
+        {t("hostedMcp.getClient", { service: app.label })}
+        <ExternalLink size={11} aria-hidden="true" />
+      </button>
+    </div>;
+  }
+
   function renderHostedCard(app: HostedApp) {
     const server = servers?.find((listed) => hostedOf(listed) === app);
     const connected = Boolean(connections?.[app.id]);
@@ -563,7 +625,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
         </div>
         {server && signingIn === server.name ? <button type="button" onClick={() => signInAbort.current?.abort()} className="inline-flex h-7 shrink-0 items-center rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink">{t("mcp.auth.cancel")}</button> :
           <button type="button" aria-label={t(connected ? "hostedMcp.disconnect" : "hostedMcp.connect", { service: app.label })}
-            disabled={pending || (servers !== null && !connected && (Boolean(server?.managedBy) || (restricted && !policy?.mcp.allowlist.length) || ("key" in app && !keys[app.id]?.trim())))}
+            disabled={pending || (servers !== null && !connected && (Boolean(server?.managedBy) || (restricted && !policy?.mcp.allowlist.length) || ("key" in app && !keys[app.id]?.trim()) || ("client" in app && !clientReady(app, server))))}
             onClick={() => void (servers === null ? load() : connected && server ? signOut(server, app) : connectHosted(app))}
             className="inline-flex h-7 min-w-[64px] shrink-0 items-center justify-center gap-2 rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink hover:bg-raised-hover disabled:opacity-40">
             {pending && (mine || busy === "load") ? <Loader2 size={14} className="animate-spin" /> : servers === null ? t("connectors.action.retry") : t(connected ? "connectors.disconnect" : "connectors.action.connect")}
@@ -581,6 +643,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
           <ExternalLink size={11} aria-hidden="true" />
         </button>
       </div>}
+      {"client" in app && !connected && servers !== null && renderClientFields(app, server, pending)}
       {failed && <p role="alert" className="mt-1.5 text-[12px] text-danger">{typeof failed === "string" ? failed : t(failed.key, failed.params)}</p>}
       {server && renderSignIn(server)}
       <details className="mt-1 text-[12px] text-ink-secondary">

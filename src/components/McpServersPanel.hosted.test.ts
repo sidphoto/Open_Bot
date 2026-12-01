@@ -28,7 +28,7 @@ vi.mock("./bot-panel/panel-link", () => ({ openBotSettings: fixture.openBotSetti
 import { openExternalLink } from "@/lib/app-links";
 import { McpServersPanel } from "./McpServersPanel";
 
-interface Listing { name: string; type: "http"; url: string; headerKeys: string[]; enabled: boolean; auth: "signed-in" | "needs-sign-in"; managedBy?: string }
+interface Listing { name: string; type: "http"; url: string; headerKeys: string[]; enabled: boolean; auth: "signed-in" | "needs-sign-in"; managedBy?: string; oauth?: { clientId: string; scopes: string[]; clientSecretConfigured: boolean } }
 const listing = (app: HostedApp, extra: Partial<Listing> = {}): Listing => ({ name: app.id, type: "http", url: app.url, headerKeys: [], enabled: false, auth: "needs-sign-in", ...extra });
 
 let host: HTMLDivElement;
@@ -68,7 +68,11 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(init.body as string) : undefined;
     if (path === "/api/mcp/servers" && !init?.method) return Promise.resolve({ servers: structuredClone(servers) });
     // Like the real server, every answer is a fresh copy, and a listing names its headers without their values.
-    const saved = ({ headers, ...entry }: { headers?: Record<string, string> } & Record<string, unknown>) => ({ ...entry, headerKeys: Object.keys(headers ?? {}).sort() });
+    const saved = ({ headers, oauth, ...entry }: { headers?: Record<string, string>; oauth?: { clientId: string; clientSecret?: string; scopes?: string[] } } & Record<string, unknown>) => ({
+      ...entry,
+      headerKeys: Object.keys(headers ?? {}).sort(),
+      ...(oauth ? { oauth: { clientId: oauth.clientId, scopes: oauth.scopes ?? [], clientSecretConfigured: Boolean(oauth.clientSecret) } } : {}),
+    });
     if (path === "/api/mcp/servers" && init?.method === "POST") {
       servers.push({ auth: "needs-sign-in", ...saved(body) } as Listing);
       return Promise.resolve({ servers: structuredClone(servers) });
@@ -93,7 +97,7 @@ afterEach(async () => {
   host.remove();
 });
 
-describe.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("The $label card", (app) => {
+describe.each(HOSTED_MCP_APPS.filter((app) => !("key" in app) && !("client" in app)))("The $label card", (app) => {
   async function connect() {
     await act(async () => button(app, "Connect").click());
     await settle();
@@ -408,5 +412,79 @@ describe("the person's own MCP servers in the Connected view", () => {
     own = undefined;
     await mount();
     expect(host.querySelector("[data-mcp-tile]")).toBeNull();
+  });
+});
+
+describe.each(HOSTED_MCP_APPS.filter((app) => "client" in app))("The $label card, which signs in only an app registered in advance", (app) => {
+  const field = (label: string) => card(app).querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const idField = () => field(`${app.label} client ID`);
+  const secretField = () => field(`${app.label} client secret`);
+  const connectButton = () => button(app, "Connect") as HTMLButtonElement;
+
+  async function type(input: HTMLInputElement, value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  async function connectWith(clientId: string, secret: string) {
+    await type(idField(), clientId);
+    await type(secretField(), secret);
+    await act(async () => connectButton().click());
+    await settle();
+  }
+
+  it("keeps Connect off until both a client ID and its secret are typed, and hides the secret", async () => {
+    await mount();
+    expect(secretField().type).toBe("password");
+    expect(connectButton().disabled).toBe(true);
+    await type(idField(), "123.apps.googleusercontent.com");
+    expect(connectButton().disabled).toBe(true);
+    await type(secretField(), "  ");
+    expect(connectButton().disabled).toBe(true);
+    await type(secretField(), "GOCSPX-secret");
+    expect(connectButton().disabled).toBe(false);
+  });
+
+  it("saves the app with its scopes on a server left off, then signs in as that app", async () => {
+    await mount();
+    await connectWith(" 123.apps.googleusercontent.com ", " GOCSPX-secret ");
+    expect(added()).toEqual([{
+      name: app.id, type: "http", url: app.url, enabled: false,
+      oauth: { clientId: "123.apps.googleusercontent.com", clientSecret: "GOCSPX-secret", scopes: [...app.client.scopes] },
+    }]);
+    expect(fixture.runMcpSignIn).toHaveBeenCalledWith(app.id, expect.anything());
+    expect(fixture.api.mock.calls.map(([path]) => String(path)).some((path) => path.includes("GOCSPX"))).toBe(false);
+  });
+
+  it("signs in again with the saved app without asking for it", async () => {
+    servers = [listing(app, { oauth: { clientId: "123.apps.googleusercontent.com", scopes: [...app.client.scopes], clientSecretConfigured: true } })];
+    await mount();
+    expect(card(app).textContent).toContain("Signs in with the saved app 123.apps.googleusercontent.com.");
+    expect(connectButton().disabled).toBe(false);
+    await act(async () => connectButton().click());
+    await settle();
+    expect(added()).toEqual([]);
+    expect(calls("PUT")).toEqual([]);
+    expect(fixture.runMcpSignIn).toHaveBeenCalledWith(app.id, expect.anything());
+  });
+
+  it("replaces the app on the server it already has, under any name, instead of adding another", async () => {
+    servers = [listing(app, { name: "notebooks", oauth: { clientId: "old", scopes: [], clientSecretConfigured: true } })];
+    await mount();
+    await connectWith("new.apps.googleusercontent.com", "GOCSPX-new");
+    expect(added()).toEqual([]);
+    expect(calls("PUT")).toEqual([["/api/mcp/servers/notebooks", {
+      type: "http", url: app.url, enabled: false,
+      oauth: { clientId: "new.apps.googleusercontent.com", clientSecret: "GOCSPX-new", scopes: [...app.client.scopes] },
+    }]]);
+    expect(fixture.runMcpSignIn).toHaveBeenCalledWith("notebooks", expect.anything());
+  });
+
+  it("opens the provider's page for registering the app", async () => {
+    await mount();
+    await act(async () => button(app, `Create a ${app.label} sign-in app`).click());
+    expect(openExternalLink).toHaveBeenCalledWith(app.client.url);
   });
 });
