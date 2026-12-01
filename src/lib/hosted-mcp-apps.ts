@@ -1,4 +1,4 @@
-import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
+import { Blocks, Clapperboard, CreditCard, Mail, NotebookPen, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
@@ -15,6 +15,9 @@ export interface HostedMcpApp {
   /** A service with no browser sign-in takes a key the person pastes, sent as `Authorization: Bearer`; `url` is where
    * they make one. Without it the card signs in with browser OAuth. */
   readonly key?: { readonly url: string };
+  /** A service that signs in only an app registered in advance, with no self-registration: the person pastes that app's
+   * client ID and secret, made at `url`, and the card signs in with browser OAuth as that app with these scopes. */
+  readonly client?: { readonly url: string; readonly scopes: readonly string[] };
   /** Its licensed logo, or a neutral lucide glyph when the service publishes none we may ship. */
   readonly icon: { readonly image: string } | { readonly glyph: LucideIcon };
   readonly description: LocaleKey;
@@ -103,6 +106,17 @@ export const HOSTED_MCP_APPS = [
     description: "higgsfield.description",
     notice: "higgsfield.notice",
     keywords: "higgsfield ai image video generate generation picture clip film soul kling seedance",
+  },
+  {
+    id: "gemini-notebook",
+    label: "Gemini Notebook",
+    url: "https://notebook.googleapis.com/mcp",
+    client: { url: "https://console.cloud.google.com/auth/clients", scopes: ["https://www.googleapis.com/auth/notebook"] },
+    // Google's product logos are not licensed for this use, so a neutral glyph stands in.
+    icon: { glyph: NotebookPen },
+    description: "geminiNotebook.description",
+    notice: "geminiNotebook.notice",
+    keywords: "gemini notebook notebooklm google notebooks sources research",
   },
   {
     id: "composio-connect",

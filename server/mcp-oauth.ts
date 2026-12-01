@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
+import { vendorAuthorizationParams } from "./mcp-oauth-vendor.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
@@ -707,6 +708,7 @@ export class McpOAuthManager {
     authorize.searchParams.set("code_challenge_method", "S256");
     authorize.searchParams.set("resource", meta.resource);
     if (scopes?.length) authorize.searchParams.set("scope", scopes.join(" "));
+    for (const [key, value] of Object.entries(vendorAuthorizationParams(meta.issuer))) authorize.searchParams.set(key, value);
 
     const status: McpSignInStatus = {
       phase: "waiting",

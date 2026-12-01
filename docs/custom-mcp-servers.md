@@ -126,6 +126,29 @@ key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
 again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/integrations/openmausbot).
 
+### Gemini Notebook
+
+In Plugins, find **Gemini Notebook** and click **Connect**. The card uses
+Google's official hosted MCP endpoint, `https://notebook.googleapis.com/mcp`
+(Gemini Notebook API, public preview). Google signs in only an app you
+register yourself, so the card asks for its client ID and secret first:
+
+1. In a Google Cloud project of your own, enable the API:
+   `gcloud services enable notebook.googleapis.com --project=<project>`. No
+   billing account is needed.
+2. Under **Google Auth Platform**, set up the consent screen for an
+   **External** audience, add yourself under **Test users**, and add the
+   scope `https://www.googleapis.com/auth/notebook` under **Data access**.
+3. Under **Clients**, create a **Desktop app** client and paste its client ID
+   and secret into the card.
+
+**Connect** then opens Google's sign-in. The card saves the app like
+**Sign-in app** below, so later sign-ins need no paste. While the API is in
+preview it accepts personal Google accounts only, and each account must have
+opened `notebook.google.com` once. Its tools create, list and rename notebooks
+and add web, YouTube and text sources; it cannot delete, upload files or read a
+notebook's contents yet.
+
 ### Servers that ask you to sign in
 
 Some URL servers take no token; they want you to sign in with your browser
@@ -160,7 +183,9 @@ has nothing to work on. Background checks never do this.
   address or removing the server drops them. **Sign out** revokes them when
   the server offers that, then forgets them.
 - **Refresh.** A token is refreshed shortly before it expires. If the server
-  refuses the refresh, the server goes back to **Needs sign-in**.
+  refuses the refresh, the server goes back to **Needs sign-in**. Google
+  issues a refresh token only when asked for offline access, so a sign-in at
+  `accounts.google.com` asks for it and shows Google's consent page each time.
 
 #### Signing in from another computer
 
