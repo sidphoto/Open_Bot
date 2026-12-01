@@ -79,11 +79,11 @@ export async function signedInToolsCheck(
   return { ...tested, error: t(failed, { service, reason: reason && !/[.!?]$/.test(reason) ? `${reason}.` : reason }) };
 }
 
-/** Security: names the headers, never their values. */
 function savedClient(server: McpServerListing): string | undefined {
   return isRemoteMcpListing(server) && server.oauth?.clientId && server.oauth.clientSecretConfigured ? server.oauth.clientId : undefined;
 }
 
+/** Security: names the headers, never their values. */
 function failureReason(server: McpServerListing, result: ProbeResult): string {
   if (result.reason !== "keys" || !isRemoteMcpListing(server)) return result.error ?? "";
   const reason = result.status ? `HTTP ${result.status}` : t("mcp.check.unauthorized");
@@ -452,7 +452,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     const typed = clients[app.id];
     const clientId = typed?.id.trim() ?? "";
     const secret = typed?.secret.trim() ?? "";
-    if (!clientId && existing && savedClient(existing)) { await signIn(existing); return; }
+    if (!clientId && !secret && existing && savedClient(existing)) { await signIn(existing); return; }
     if (!clientId || !secret) return;
     setBusy(`hosted:${app.id}`);
     loadGeneration.current += 1;
@@ -582,23 +582,28 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   function clientReady(app: HostedApp, server: McpServerListing | undefined): boolean {
     const typed = clients[app.id];
     const clientId = typed?.id.trim();
-    return clientId ? Boolean(typed?.secret.trim()) : Boolean(server && savedClient(server));
+    const secret = typed?.secret.trim();
+    return clientId || secret ? Boolean(clientId && secret) : Boolean(server && savedClient(server));
   }
 
-  function renderClientFields(app: Extract<HostedApp, { client: unknown }>, server: McpServerListing | undefined, pending: boolean) {
+  function connectBlocked(server: McpServerListing | undefined): boolean {
+    return Boolean(server?.managedBy) || (restricted && !policy?.mcp.allowlist.length);
+  }
+
+  function renderClientFields(app: Extract<HostedApp, { client: unknown }>, server: McpServerListing | undefined, locked: boolean) {
     const typed = clients[app.id] ?? { id: "", secret: "" };
     const set = (patch: Partial<{ id: string; secret: string }>) => setClients((current) => ({ ...current, [app.id]: { ...typed, ...current[app.id], ...patch } }));
     const field = "h-8 w-full min-w-0 rounded-lg bg-inset px-2.5 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none focus:ring-1 focus:ring-accent/50";
     const saved = server ? savedClient(server) : undefined;
     return <div className="mt-2 flex flex-col items-start gap-2">
       {saved && <p className="text-[12px] text-ink-secondary">{t("hostedMcp.clientSaved", { clientId: saved })}</p>}
-      <input type="text" value={typed.id} disabled={pending} autoComplete="off" spellCheck={false}
+      <input type="text" value={typed.id} disabled={locked} autoComplete="off" spellCheck={false}
         aria-label={t("hostedMcp.clientIdLabel", { service: app.label })} placeholder={t("hostedMcp.clientIdPlaceholder")}
         onChange={(event) => set({ id: event.target.value })} className={field} />
-      <input type="password" value={typed.secret} disabled={pending} autoComplete="off" spellCheck={false}
+      <input type="password" value={typed.secret} disabled={locked} autoComplete="off" spellCheck={false}
         aria-label={t("hostedMcp.clientSecretLabel", { service: app.label })} placeholder={t("hostedMcp.clientSecretPlaceholder")}
         onChange={(event) => set({ secret: event.target.value })}
-        onKeyDown={(event) => { if (event.key === "Enter") void connectHosted(app); }} className={field} />
+        onKeyDown={(event) => { if (event.key === "Enter" && !locked && clientReady(app, server)) void connectHosted(app); }} className={field} />
       <button type="button" onClick={() => void openExternalLink(app.client.url)} className="inline-flex items-center gap-1 text-[12px] font-medium text-accent-text hover:underline">
         {t("hostedMcp.getClient", { service: app.label })}
         <ExternalLink size={11} aria-hidden="true" />
@@ -625,7 +630,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
         </div>
         {server && signingIn === server.name ? <button type="button" onClick={() => signInAbort.current?.abort()} className="inline-flex h-7 shrink-0 items-center rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink">{t("mcp.auth.cancel")}</button> :
           <button type="button" aria-label={t(connected ? "hostedMcp.disconnect" : "hostedMcp.connect", { service: app.label })}
-            disabled={pending || (servers !== null && !connected && (Boolean(server?.managedBy) || (restricted && !policy?.mcp.allowlist.length) || ("key" in app && !keys[app.id]?.trim()) || ("client" in app && !clientReady(app, server))))}
+            disabled={pending || (servers !== null && !connected && (connectBlocked(server) || ("key" in app && !keys[app.id]?.trim()) || ("client" in app && !clientReady(app, server))))}
             onClick={() => void (servers === null ? load() : connected && server ? signOut(server, app) : connectHosted(app))}
             className="inline-flex h-7 min-w-[64px] shrink-0 items-center justify-center gap-2 rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink hover:bg-raised-hover disabled:opacity-40">
             {pending && (mine || busy === "load") ? <Loader2 size={14} className="animate-spin" /> : servers === null ? t("connectors.action.retry") : t(connected ? "connectors.disconnect" : "connectors.action.connect")}
@@ -643,7 +648,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
           <ExternalLink size={11} aria-hidden="true" />
         </button>
       </div>}
-      {"client" in app && !connected && servers !== null && renderClientFields(app, server, pending)}
+      {"client" in app && !connected && servers !== null && renderClientFields(app, server, pending || connectBlocked(server))}
       {failed && <p role="alert" className="mt-1.5 text-[12px] text-danger">{typeof failed === "string" ? failed : t(failed.key, failed.params)}</p>}
       {server && renderSignIn(server)}
       <details className="mt-1 text-[12px] text-ink-secondary">

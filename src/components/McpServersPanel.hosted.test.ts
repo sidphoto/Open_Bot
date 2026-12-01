@@ -487,4 +487,54 @@ describe.each(HOSTED_MCP_APPS.filter((app) => "client" in app))("The $label card
     await act(async () => button(app, `Create a ${app.label} sign-in app`).click());
     expect(openExternalLink).toHaveBeenCalledWith(app.client.url);
   });
+
+  const savedApp = { clientId: "123.apps.googleusercontent.com", scopes: [...app.client.scopes], clientSecretConfigured: true };
+
+  it("never signs in with the saved app while a half-typed replacement is in the fields", async () => {
+    servers = [listing(app, { oauth: savedApp })];
+    await mount();
+    await type(secretField(), "GOCSPX-new");
+    expect(connectButton().disabled).toBe(true);
+    await act(async () => secretField().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    expect(fixture.runMcpSignIn).not.toHaveBeenCalled();
+    expect(calls("PUT")).toEqual([]);
+  });
+
+  it("turns the server on once its tools load after sign-in", async () => {
+    await mount();
+    await connectWith("123.apps.googleusercontent.com", "GOCSPX-secret");
+    await act(async () => testRequest!.resolve({ ok: true, tools: [{ name: "list_notebooks" }] }));
+    await settle();
+    expect(calls("PATCH")).toEqual([[`/api/mcp/servers/${app.id}`, { enabled: true }]]);
+  });
+
+  it("turns the server off and signs out on Disconnect, keeping the saved app", async () => {
+    servers = [listing(app, { enabled: true, auth: "signed-in", oauth: savedApp })];
+    await mount();
+    expect(card(app).querySelector('[aria-label="Connected"]')).not.toBeNull();
+    await act(async () => button(app, "Disconnect").click());
+    await settle();
+    expect(calls("DELETE")).toEqual([]);
+    expect(fixture.api.mock.calls.map(([path]) => path).slice(-2)).toEqual([`/api/mcp/servers/${app.id}`, `/api/mcp/servers/${app.id}/sign-out`]);
+    expect(card(app).textContent).toContain("Signs in with the saved app 123.apps.googleusercontent.com.");
+  });
+
+  it("cannot connect, by button or Enter, a server the organization manages or a policy that allows no custom servers", async () => {
+    servers = [listing(app, { managedBy: "Acme", oauth: savedApp })];
+    await mount();
+    expect(connectButton().disabled).toBe(true);
+    expect(idField().disabled).toBe(true);
+    expect(secretField().disabled).toBe(true);
+    await act(async () => secretField().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    expect(fixture.runMcpSignIn).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    host.remove();
+    servers = [];
+    fixture.store = { ...fixture.store, config: { managedPolicy: { organizationName: "Acme", mcp: { allowCustom: false, allowlist: [] } } } };
+    await mount();
+    expect(connectButton().disabled).toBe(true);
+    expect(secretField().disabled).toBe(true);
+  });
 });
